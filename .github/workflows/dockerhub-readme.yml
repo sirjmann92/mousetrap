@@ -1,0 +1,43 @@
+name: Sync Docker Hub README
+
+# Docker Hub does not read the GitHub README, so its page only held a pointer
+# back here. This pushes README.md to Docker Hub whenever it changes on main
+# (and on demand), independently of releases: a README edit needs no new
+# image. Relative links and images are rewritten to absolute GitHub URLs so
+# they work there too. The short description is left out, so Docker Hub keeps
+# its current one.
+#
+# DOCKERHUB_TOKEN needs the read/write/delete scope for this; a read/write token
+# can push images but this step fails with 401/403.
+on:
+  push:
+    branches: [main]
+    paths:
+      - README.md
+      - .github/workflows/dockerhub-readme.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dockerhub-readme
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Push README to Docker Hub
+        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: sirjmann92/mousetrap
+          enable-url-completion: true
