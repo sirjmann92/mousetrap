@@ -24,6 +24,8 @@ account management.
 - `tests/backend/`: Python pytest suite, including integration and workflow coverage.
 - `frontend/e2e/`: Playwright end-to-end coverage.
 - `docs/`: user and implementation documentation.
+- `CONTRIBUTING.md`: local development, lint/test commands, and release
+  versioning for contributors (kept out of `README.md`).
 - `scripts/`: setup, test-gate, container-smoke, coverage-summary, lint, backend
   launch, and dependency-maintenance helpers; production containers use `start.sh`.
 - `.github/workflows/`: backend, development Playwright, Docker smoke, and
@@ -84,6 +86,12 @@ account management.
   expectations.
 - Keep examples Docker-focused unless the change is specifically about local
   development.
+- `README.md` is also published to Docker Hub by `dockerhub-readme.yml`
+  whenever it changes on `main`. Docker Hub truncates anything past 25,000
+  bytes, and the workflow first rewrites relative links to full GitHub URLs,
+  which adds roughly 2 KB. Keep `README.md` under about 22,000 bytes
+  (`wc -c README.md`); put detail in `docs/` and contributor material in
+  `CONTRIBUTING.md` rather than letting it grow back over the limit.
 - Redact secrets in logs, examples, screenshots, and troubleshooting snippets.
 
 **Any change to an API route updates `docs/api-reference.md` in the same

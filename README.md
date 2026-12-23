@@ -3,7 +3,7 @@
 _A beginner-friendly Docker web app for automating MyAnonaMouse seedbox and account management._
 
 <p align="center">
-  <img src="frontend/src/assets/mousetrap-icon.svg" alt="MouseTrap logo" width="120" height="120" />
+  <img src="https://github.com/sirjmann92/mousetrap/raw/main/frontend/src/assets/mousetrap-icon.svg" alt="MouseTrap logo" width="120" height="120" />
 </p>
 
 ![MouseTrap dashboard](images/mousetrap-001.png)
@@ -48,6 +48,7 @@ docker compose up -d
 - **Proxy support**: Global proxy management with testing and IP detection
 - **Port monitoring**: Monitor container ports, auto-restart with stack support
 - **IP monitoring modes**: Flexible IP monitoring for different network setups
+- **Event log**: Persistent log of checks, purchases and port monitoring actions, filterable by session or global events
 
 ---
 
@@ -91,6 +92,7 @@ MouseTrap offers three IP monitoring modes to suit different use cases and netwo
 | `IPINFO_TOKEN`      | ipinfo.io API token (recommended)        | None    | Improves IP detection     |
 | `IPDATA_API_KEY`    | ipdata.co API key (optional)             | test    | 1,500 requests/day free   |
 | `LOGLEVEL`          | Backend log level                        | INFO    | DEBUG, INFO, WARNING      |
+| `PORT`              | Port the web UI and API listen on        | 39842   | Only if 39842 conflicts   |
 | `CONFIG_DIR`        | Settings and session state directory     | /config | Rarely changed; for non-Docker installs |
 
 > **Note:** For port monitoring, either mount `/var/run/docker.sock` OR set `DOCKER_HOST` to a Docker Socket Proxy
@@ -132,40 +134,30 @@ environment:
 
 ### IP Lookup Fallback Chain
 
-| **Provider** | **Protocol** | **Data** | **Rate Limits** | **Authentication** |
-|--------------|--------------|----------|-----------------|-------------------|
-| **IPinfo Lite** | HTTPS | IP, ASN | 50,000/month | Bearer token required |
-| **IPinfo Standard** | HTTPS | IP, ASN, Geo | 1,000/month | None (free tier) |
-| **ipdata.co** | HTTPS | IP, ASN, Geo | 1,500/day free | API key improves limits |
-| **ip-api.com** | HTTP | IP, ASN, Geo | Unlimited | None |
-| **ipify.org** | HTTPS | IP only | Unlimited | None |
-| **Hardcoded endpoints** | HTTPS | IP only | Unlimited | DNS-free for restricted networks |
-
-**Smart Provider Selection:** The system automatically adapts based on available tokens:
-- **Both tokens**: IPinfo Lite → ipdata.co → ip-api → IPinfo Standard → ipify → hardcoded
-- **IPinfo only**: IPinfo Lite → ipdata (free) → ip-api → IPinfo Standard → ipify → hardcoded
-- **ipdata only**: ipdata.co → ip-api → IPinfo Standard → ipify → hardcoded  
-- **No tokens**: ipdata (free) → ip-api → IPinfo Standard → ipify → hardcoded
+MouseTrap tries the token-backed providers first, then falls back through free services (ipdata.co, ip-api.com, IPinfo Standard, ipify) and finally hardcoded DNS-free endpoints for restrictive VPN/DNS environments. The full chain, rate limits and per-token ordering are in **[IP Lookup Optimization](docs/ip-lookup-optimization.md)**.
 
 > **💡 Recommendation:** Get both tokens for maximum resilience, but IPinfo token alone provides excellent reliability.
-> 
-> **🔒 VPN/DNS Issues:** Hardcoded endpoints bypass DNS resolution for restrictive network environments.
 
 ---
 
 ## 📝 Configuration & Data
 
 - All settings and state are stored in `/config` (if mapped as a volume)
-- Each session: `config/session-*.yaml` (created via the UI)
-- Port Monitoring: `/config/port_monitoring_stacks.yaml` (auto-created/updated)
+- Each session: `config/session-*.yaml` (created via the UI). Sessions are independent — each has its own MAM ID, IP, proxy and automation settings
+- Proxies: `config/proxies.yaml` (global; sessions reference proxies by label)
+- Port Monitoring: `config/port_monitoring_stacks.yaml` (auto-created/updated)
 - Global options: `config/config.yaml` (auto-created/updated)
 - These locations can be overridden with the `CONFIG_DIR` environment variable (see Environment Variables).
 
 ---
 
-## ⚙️ Optional Features
+## 🔍 Port Monitoring (Optional)
 
-### Port Monitoring
+- The Port Monitoring card is global (not per-session) and monitors the reachability of Docker container ports. Each check has its own interval (minimum 1 minute), and status is color-coded (green/yellow/red).
+- To support "compose stacks" (multiple services in a single Docker Compose file), you can monitor a primary container (e.g. VPN) and define secondary containers. MouseTrap restarts the primary container, waits for it to stabilize, then restarts all secondary containers that depend on it for network connectivity.
+- All checks and restarts are logged in the event log. If Docker permissions are missing, the UI shows a warning and the rest of the app works normally.
+
+![MouseTrap port monitoring stack](images/port_monitor_stack.png)
 
 MouseTrap supports two methods for Docker access (required for port monitoring):
 
@@ -259,7 +251,6 @@ For detailed troubleshooting: **[docs/troubleshooting.md](docs/troubleshooting.m
 ## 💬 Support
 
 - **Issues**: [GitHub Issues](https://github.com/sirjmann92/mousetrap/issues)
-- **Documentation**: Check the `docs/` directory for detailed guides  
 - **Logs**: Enable `LOGLEVEL=DEBUG` and check container logs for troubleshooting
 
 ---
@@ -286,16 +277,7 @@ MouseTrap can connect to MyAnonaMouse via your VPN container in two ways:
 ### 1. Native Networking (Docker Compose network)
 - Place MouseTrap and your VPN container (e.g., Gluetun, binhex/arch-delugevpn) on the same Docker network.
 - Set the `mam_ip` in your session config (`IP Address` in the UI) to the VPN's external IP.
-- All MAM API calls will go out via the VPN container if you set the `network_mode` in Compose:
-
-```yaml
-services:
-  mousetrap:
-    image: ghcr.io/sirjmann92/mousetrap:latest  # Or: sirjmann92/mousetrap:latest
-    network_mode: "service:gluetun"  # or your VPN container name
-    ...
-```
-
+- All MAM API calls go out via the VPN container when you set `network_mode: "service:gluetun"` (or your VPN container name) in Compose; see Full Docker Compose Examples #1 below.
 
 ### 2. Proxy Configuration (Recommended for multi-session/multi-IP)
 
@@ -305,8 +287,6 @@ MouseTrap supports global proxy management and instant proxy testing:
 - **Test proxies instantly**: When you select a proxy in the Session Configuration card, MouseTrap will immediately test the connection and display the detected public IP (the IP that MAM will see).
 - **Use the detected proxied IP**: Click the "USE PROXY IP" button to instantly fill the session's IP field with the tested public IP for the selected proxy.
 - **Supports authentication**: Enter host, port, username, and password as needed.
-- **Proxy details are stored in `/config/proxies.yaml`** and are not tied to any single session.
-- **Session configs reference proxies by label** for easy switching and management.
 
 #### Example: Gluetun HTTP Proxy
 - Enable HTTP proxy in Gluetun: [Gluetun HTTP Proxy Docs](https://github.com/qdm12/gluetun-wiki/blob/main/setup/options/http-proxy.md)
@@ -317,35 +297,11 @@ Note: See Full Docker Compose Examples #2 below for an example using MouseTrap w
 
 ---
 
-## 📊 Session Management & Event Logging
-
-- Each session in MouseTrap is independent: you can set a different MAM id, IP, and automation settings per session, and select any configured proxy from the global proxy list.
-- Session configs are stored in `/config/session-*.yaml` and reference proxies by label.
-- You can switch between sessions in the UI, and each will use its selected proxy and IP for MAM API calls.
-- Event Log Filtering: The event log modal supports filtering by Global events, All Events, or by session label. The dropdown is dynamic and always reflects available sessions and global actions.
-- All port monitoring actions (add/delete check, container restart) are also logged globally and filterable in the event log.
-
----
-
-## 🔍 Port Monitoring
-
-- The Port Monitoring card is global (not per-session) and allows you to monitor the reachability of Docker container ports.
-- All port checks and settings are persisted in `/config/port_monitoring_stacks.yaml`.
-- Each check can be configured with its own interval (minimum 1 minute). Status is color-coded (green/yellow/red) based on reachability and last check time.
-- If Docker permissions are missing, the UI shows a warning, but the rest of the app remains fully functional.
-- All port check actions and container restarts are logged in the UI event log and filterable by label.
-- To support "compose stacks" (multiple services in a single Docker Compose script), you can monitor a primary container (e.g. VPN) and define secondary containers. MouseTrap will restart the primary container and monitor for stability, then it will restart all secondary containers. This allows us to use the Docker Socket to restart an entire group of containers that might be dependent on the primary to restore network connection and stability to the system.
-
-![MouseTrap dashboard](images/port_monitor_stack.png)
-
----
-
 ## 🏗️ Full Docker Compose Examples
 
 ### 1. Native VPN Networking (network_mode)
 
 ```yaml
-#version: '3.8'
 services:
   gluetun:
     image: qmcgaw/gluetun
@@ -378,14 +334,11 @@ services:
 ```
 
 - Access the UI at `http://localhost:39842` (traffic is routed through the VPN container).
-- Do NOT set a `PORT` environment variable—MouseTrap always runs on 39842.
-
-
+- Set `PORT` on `mousetrap` only if 39842 conflicts, and change the published port on `gluetun` to match.
 
 ### 2. HTTP Proxy Mode (recommended for multi-session)
 
 ```yaml
-#version: '3.8'
 services:
   gluetun:
     image: qmcgaw/gluetun
@@ -437,9 +390,6 @@ services:
       - PUID=99
       - PGID=100
       - DOCKER_GID=281
-      - HOST_OS=Unraid
-      - HOST_HOSTNAME=MyHostname
-      - HOST_CONTAINERNAME=MouseTrap
 #      - LOGLEVEL=INFO # Optional - Set level for troubleshooting
 #      - IPINFO_TOKEN=your_token_here # Optional
     volumes:
@@ -520,109 +470,6 @@ services:
 
 ---
 
-<details>
-<summary><h2>Local Development</h2></summary>
-
-Use the local development commands when changing the Python backend or React frontend.
-
-```bash
-# Requires Python 3.13+, Node.js 24.18.0+, and npm 11.16.0+.
-./scripts/setup.sh
-
-# Start both the FastAPI backend and Vite frontend with live reload
-npm run dev
-```
-
-The setup helper creates or reuses `.venv`, installs the Python `dev` dependency group, installs the prek Git hook, validates the Node.js version, validates the npm version, and installs the frontend dependencies exactly as pinned in `frontend/package-lock.json`.
-
-Run linting, formatting, type, and frontend dependency-security checks:
-
-```bash
-./scripts/lint.sh
-```
-
-Some hooks apply safe fixes and formatting changes. Review any modified files before committing.
-
-For routine dependency maintenance:
-
-```bash
-./scripts/update-dependencies.sh
-./scripts/lint.sh
-```
-
-The dependency helper updates available prek hooks and frontend dependency declarations within their existing version constraints. It keeps the exact Biome package pin and configuration schema aligned, then selects the newest published stable Biome prek tag in the same major version that is no newer than the npm package. It then normalizes the frontend lockfile, applies compatible security remediations, performs a clean frontend install, and runs dependency consistency and security checks. It requires npm 11.16.0 or newer so the frontend's install-script policy is enforced. It also upgrades and checks `.venv` when it exists, or skips that step when local Python setup has not been run. Review generated configuration and lockfile changes before committing.
-
-Open the Vite URL printed by npm, normally `http://localhost:5173`. The backend runs on `http://localhost:39842`.
-
-The `npm run dev` command uses `scripts/start-backend.sh`. That helper defaults local configuration, sessions, notifications, proxies, port-monitor state, and the SQLite event log to the repository's ignored `config/` directory. An explicit `CONFIG_DIR` or per-file path override takes precedence and can direct data anywhere, including production's `/config`; check overrides before running local commands.
-
-- Use `npm run backend` when only the FastAPI service is needed.
-- Set `CONFIG_DIR` to use a different local data directory.
-- Set `VITE_BACKEND_PORT` when changing the backend port for `npm run dev`, so Vite and Uvicorn stay aligned. For example:
-
-  ```bash
-  VITE_BACKEND_PORT=39843 npm run dev
-  ```
-
-### Run the Test Suites
-
-Install the backend and frontend dependencies, including Chromium, once:
-
-```bash
-./scripts/setup.sh
-```
-
-Then run the complete backend and frontend test gate with one command:
-
-```bash
-./scripts/test.sh
-```
-
-The script runs the full backend pytest suite, then starts isolated Vite and FastAPI development servers for the Playwright suite using a temporary configuration directory. It reports backend and frontend line and branch coverage separately.
-
-To add the production-image smoke test, or run only that test:
-
-```bash
-./scripts/test.sh --full
-./scripts/test.sh --container
-```
-
-The container test requires a running Docker daemon. It builds the production image, mounts temporary configuration, verifies persistence across a restart, runs the tagged Playwright scenario, captures failure diagnostics, and cleans up its container and image.
-
-Detailed reports are written to:
-
-- `coverage/backend/html/index.html` for backend pytest coverage.
-- `coverage/frontend/index.html` for frontend Playwright E2E coverage.
-- `coverage/backend/coverage.xml` and `coverage/frontend/lcov.info` for external
-  reporting tools.
-
-The GitHub Actions test workflow uses the same container harness and runs separate backend, development Playwright, Docker smoke, and coverage-summary jobs. It uploads the backend and frontend reports as separate artifacts and will post the coverage to the PR.
-
-</details>
-
----
-
 ## 🤝 Contributing
 
-Contributions are welcome. [`AGENTS.md`](AGENTS.md) holds the working
-guidelines for this repository — project layout, backend and frontend
-conventions, validation commands, testing expectations, and what to include
-when handing a change off for review. It applies to human and AI contributors
-alike.
-
-Before opening a pull request, run the checks that match what you changed:
-
-```bash
-./scripts/lint.sh   # Linting, formatting, types, shipped frontend dependency audit.
-./scripts/test.sh   # Backend pytest plus development Playwright E2E.
-```
-
-### Release Versioning
-
-Merging to `main` publishes a new image and GitHub Release automatically. The
-version is a patch bump by default. To request a larger bump, include `#minor`
-(new feature) or `#major` (breaking change) as a standalone word in a commit
-message — the maintainer confirms or adjusts this when merging. Only commit
-messages are scanned, so mentioning the keywords in a file such as this one has
-no effect. See [Releases and Versioning](AGENTS.md#releases-and-versioning) for
-the full rules.
+Contributions are welcome. See **[CONTRIBUTING.md](CONTRIBUTING.md)** for local development setup, the lint and test commands to run before opening a pull request, and how releases are versioned.
